@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#101010">
+<title>Threads</title>
+<style>
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; height: 100%; }
+  body { background: #101010; color: #f3f5f7; font-family: system-ui, sans-serif; display: flex; justify-content: center; }
+  #app { width: 100%; max-width: 600px; height: 100%; display: flex; flex-direction: column; background: #101010; }
+  header { text-align: center; padding: calc(12px + env(safe-area-inset-top)) 0 12px; font-weight: 700; font-size: 1.1rem; border-bottom: 1px solid #2a2a2a; }
+  #feed { flex: 1; overflow-y: auto; -webkit-overflow-scrolling: touch; }
+  .post { display: flex; gap: 12px; padding: 14px 16px; border-bottom: 1px solid #2a2a2a; }
+  .avatar { width: 40px; height: 40px; border-radius: 50%; flex-shrink: 0; display: grid; place-items: center; font-weight: 700; color: #fff; }
+  .body { flex: 1; min-width: 0; }
+  .meta { display: flex; justify-content: space-between; font-size: .95rem; }
+  .meta b { font-weight: 600; }
+  .meta span { color: #777; font-size: .85rem; }
+  .text { margin: 4px 0 8px; white-space: pre-wrap; word-wrap: break-word; line-height: 1.4; }
+  .actions { display: flex; gap: 22px; }
+  .actions button { background: none; border: 0; color: #999; font-size: 1rem; padding: 4px 0; cursor: pointer; }
+  .actions button.liked { color: #ff3b5c; }
+  .replies { margin-top: 8px; padding-left: 10px; border-left: 2px solid #2a2a2a; }
+  .reply { font-size: .9rem; margin: 6px 0; color: #ccc; }
+  .reply b { color: #fff; }
+  .replybox { display: flex; gap: 6px; margin-top: 8px; }
+  .replybox input { flex: 1; background: #1c1c1c; color: #fff; border: 1px solid #333; border-radius: 18px; padding: 8px 12px; font-size: 16px; }
+  .replybox button { background: #fff; color: #000; border: 0; border-radius: 18px; padding: 0 14px; font-weight: 600; }
+  .empty { text-align: center; color: #777; padding: 60px 20px; }
+  nav { display: flex; justify-content: space-around; padding: 10px 0 calc(10px + env(safe-area-inset-bottom)); border-top: 1px solid #2a2a2a; background: #101010; }
+  nav button { background: none; border: 0; color: #777; font-size: 1.6rem; padding: 4px 18px; }
+  nav button.active { color: #fff; }
+  #composer { position: fixed; inset: 0; background: rgba(0,0,0,.7); display: none; align-items: flex-end; justify-content: center; z-index: 10; }
+  #composer.open { display: flex; }
+  .sheet { width: 100%; max-width: 600px; background: #1a1a1a; border-radius: 20px 20px 0 0; padding: 16px 16px calc(16px + env(safe-area-inset-bottom)); }
+  .sheet-top { display: flex; justify-content: space-between; margin-bottom: 10px; }
+  .sheet-top button { background: none; border: 0; color: #aaa; font-size: 1rem; }
+  .sheet textarea { width: 100%; height: 130px; background: transparent; border: 0; color: #fff; font-size: 16px; resize: none; outline: none; font-family: inherit; }
+  .sheet-bottom { display: flex; justify-content: space-between; align-items: center; color: #777; font-size: .85rem; }
+  #send { background: #fff; color: #000; border: 0; border-radius: 20px; padding: 9px 20px; font-weight: 700; font-size: 1rem; }
+  #send:disabled { opacity: .4; }
+  .profile { padding: 24px 16px; border-bottom: 1px solid #2a2a2a; }
+  .profile input { background: #1c1c1c; color: #fff; border: 1px solid #333; border-radius: 10px; padding: 10px; font-size: 16px; width: 100%; margin-top: 8px; }
+  .stats { color: #888; margin-top: 10px; font-size: .9rem; }
+</style>
+</head>
+<body>
+<div id="app">
+  <header id="title">Threads</header>
+  <div id="feed"></div>
+  <nav>
+    <button id="navHome" class="active" aria-label="Лента">⌂</button>
+    <button id="navNew" aria-label="Новый пост">＋</button>
+    <button id="navMe" aria-label="Профиль">☺</button>
+  </nav>
+</div>
+
+<div id="composer">
+  <div class="sheet">
+    <div class="sheet-top"><button id="cancel">Отмена</button><b>Новый тред</b><span></span></div>
+    <textarea id="txt" maxlength="500" placeholder="Что нового?"></textarea>
+    <div class="sheet-bottom"><span id="count">0 / 500</span><button id="send" disabled>Опубликовать</button></div>
+  </div>
+</div>
+
+<script>
+  const $ = id => document.getElementById(id);
+  const load = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
+  let user = load('thr_user', 'user' + Math.floor(Math.random() * 9000 + 1000));
+  let posts = load('thr_posts', [
+    { id: 1, user: 'threads_bot', text: 'Добро пожаловать! Нажмите ＋, чтобы написать первый тред.', time: Date.now() - 60000, likes: 3, liked: false, replies: [] }
+  ]);
+  let view = 'home';
+  const save = () => { localStorage.setItem('thr_posts', JSON.stringify(posts)); localStorage.setItem('thr_user', JSON.stringify(user)); };
+
+  const color = n => `hsl(${[...n].reduce((a, c) => a + c.charCodeAt(0) * 7, 0) % 360}, 55%, 45%)`;
+  const ago = t => {
+    const s = (Date.now() - t) / 1000;
+    if (s < 60) return 'сейчас';
+    if (s < 3600) return Math.floor(s / 60) + ' мин';
+    if (s < 86400) return Math.floor(s / 3600) + ' ч';
+    return Math.floor(s / 86400) + ' д';
+  };
+  const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
+
+  function postNode(p) {
+    const root = el('div', 'post');
+    const av = el('div', 'avatar', p.user[0].toUpperCase());
+    av.style.background = color(p.user);
+    const body = el('div', 'body');
+    const meta = el('div', 'meta');
+    meta.append(el('b', '', p.user), el('span', '', ago(p.time)));
+    const text = el('div', 'text', p.text);
+    const actions = el('div', 'actions');
+
+    const like = el('button', p.liked ? 'liked' : '', (p.liked ? '♥ ' : '♡ ') + p.likes);
+    like.onclick = () => { p.liked = !p.liked; p.likes += p.liked ? 1 : -1; save(); render(); };
+    const rep = el('button', '', '💬 ' + p.replies.length);
+    const share = el('button', '', '↗');
+    share.onclick = async () => {
+      if (navigator.share) { try { await navigator.share({ text: p.text }); } catch {} }
+      else { try { await navigator.clipboard.writeText(p.text); share.textContent = '✓'; } catch {} }
+    };
+    actions.append(like, rep, share);
+    if (p.user === user) {
+      const del = el('button', '', '🗑');
+      del.onclick = () => { if (confirm('Удалить тред?')) { posts = posts.filter(x => x.id !== p.id); save(); render(); } };
+      actions.append(del);
+    }
+
+    const replies = el('div', 'replies');
+    replies.style.display = p.replies.length ? 'block' : 'none';
+    p.replies.forEach(r => { const d = el('div', 'reply'); d.append(el('b', '', r.user + ' '), document.createTextNode(r.text)); replies.append(d); });
+
+    const box = el('div', 'replybox');
+    box.style.display = 'none';
+    const inp = el('input'); inp.placeholder = 'Ответить…'; inp.maxLength = 200;
+    const ok = el('button', '', 'OK');
+    ok.onclick = () => { const v = inp.value.trim(); if (!v) return; p.replies.push({ user, text: v }); save(); render(); };
+    box.append(inp, ok);
+    rep.onclick = () => { box.style.display = box.style.display === 'none' ? 'flex' : 'none'; if (box.style.display === 'flex') inp.focus(); };
+
+    body.append(meta, text, actions, replies, box);
+    root.append(av, body);
+    return root;
+  }
+
+  function render() {
+    const feed = $('feed');
+    feed.replaceChildren();
+    if (view === 'me') {
+      $('title').textContent = 'Профиль';
+      const pr = el('div', 'profile');
+      const av = el('div', 'avatar', user[0].toUpperCase()); av.style.background = color(user);
+      av.style.width = av.style.height = '64px'; av.style.fontSize = '1.6rem';
+      const name = el('input'); name.value = user; name.maxLength = 20;
+      name.onchange = () => { const v = name.value.trim(); if (v) { user = v; save(); render(); } };
+      const mine = posts.filter(p => p.user === user);
+      pr.append(av, name, el('div', 'stats', `Тредов: ${mine.length} · Лайков: ${mine.reduce((a, p) => a + p.likes, 0)}`));
+      feed.append(pr);
+      mine.forEach(p => feed.append(postNode(p)));
+    } else {
+      $('title').textContent = 'Threads';
+      if (!posts.length) feed.append(el('div', 'empty', 'Пока пусто. Нажмите ＋'));
+      [...posts].sort((a, b) => b.time - a.time).forEach(p => feed.append(postNode(p)));
+    }
+    $('navHome').classList.toggle('active', view === 'home');
+    $('navMe').classList.toggle('active', view === 'me');
+  }
+
+  const txt = $('txt');
+  const openC = () => { $('composer').classList.add('open'); txt.focus(); };
+  const closeC = () => { $('composer').classList.remove('open'); txt.value = ''; upd(); };
+  const upd = () => { $('count').textContent = txt.value.length + ' / 500'; $('send').disabled = !txt.value.trim(); };
+  txt.oninput = upd;
+  $('navNew').onclick = openC;
+  $('cancel').onclick = closeC;
+  $('send').onclick = () => {
+    posts.push({ id: Date.now(), user, text: txt.value.trim(), time: Date.now(), likes: 0, liked: false, replies: [] });
+    save(); closeC(); view = 'home'; render(); $('feed').scrollTop = 0;
+  };
+  $('navHome').onclick = () => { view = 'home'; render(); };
+  $('navMe').onclick = () => { view = 'me'; render(); };
+  render();
+</script>
+</body>
+</html>
